@@ -4,6 +4,8 @@ import dev.placeholder.server.account.AccountRepository
 import dev.placeholder.server.account.AccountService
 import dev.placeholder.server.analytics.ClickStore
 import dev.placeholder.server.analytics.Clicks
+import dev.placeholder.server.analytics.InProcessClickLog
+import dev.placeholder.server.analytics.KafkaClickLog
 import dev.placeholder.server.analytics.Visitors
 import dev.placeholder.server.config.AppConfig
 import dev.placeholder.server.http.AppShell
@@ -41,12 +43,12 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Everything the app needs, wired by hand. Small enough that a DI framework would only add indirection.
- * Redis is passed in because it's optional; Kafka because tests point it at an unreachable address.
+ * Redis and Kafka are passed in because each is optional, and tests point Kafka at an unreachable address.
  */
 class AppComponents(
     val config: AppConfig,
     val redis: Redis?,
-    kafka: Kafka,
+    kafka: Kafka?,
     val metrics: Metrics = Metrics(),
 ) : AutoCloseable {
     val database = Database(config, metrics.registry)
@@ -63,7 +65,10 @@ class AppComponents(
             LinkTargets(config.publicBaseUrl),
         )
     private val clickStore = ClickStore(database)
-    val clicks = Clicks(kafka, clickStore, Visitors(config.visitorKey), metrics.registry)
+    private val clickLog =
+        kafka?.let { KafkaClickLog(it, clickStore, metrics.registry) }
+            ?: InProcessClickLog(clickStore, metrics.registry)
+    val clicks = Clicks(clickLog, clickStore, Visitors(config.visitorKey))
     val rateLimiter = RateLimiter(redis, config.createsPerMinute)
     val maintenance = Maintenance(snips, accounts, clickStore, redis)
     val appShell = AppShell(config.webRoot, config.publicBaseUrl)
@@ -86,17 +91,23 @@ suspend fun Application.module() {
         AppComponents(
             config = config,
             redis = config.redisUrl?.let(::Redis),
-            kafka = Kafka(config.kafkaBootstrapServers, config.kafkaReplicationFactor),
+            kafka = config.kafkaBootstrapServers?.let { Kafka(it, config.kafkaReplicationFactor) },
         )
     log.info("Serving web app from {}", config.webRoot?.absolutePath ?: "nowhere (API only)")
+    log.info(
+        "Counting visits through {}",
+        config.kafkaBootstrapServers?.let { "Kafka at $it" } ?: "this server's memory",
+    )
     configure(components)
     components.maintenance.start(this)
     val clicks = components.clicks.start(this)
-    // Ktor starts taking requests when this function returns: give Kafka a moment so the first visits are counted.
+    // Ktor starts taking requests when this function returns: give Kafka, if that's what carries the clicks, a
+    // moment so the first visits are counted.
     if (!components.clicks.awaitReady(KAFKA_GRACE)) log.warn("Kafka not reachable yet; visits are counted once it is")
     monitor.subscribe(ApplicationStopped) {
-        // Stopping cancels the click consumer mid-batch at worst (the batch is read again later). Let it wind down
-        // before closing the connections, then the producer sends what it still holds, but not for long.
+        // Stopping cancels the click log's background work. Let it wind down before closing the connections: a Kafka
+        // consumer leaves its group (a batch it was in the middle of is read again later) and the producer then sends
+        // what it still holds; without Kafka, the clicks still waiting in memory are written to Postgres. Not for long.
         runBlocking { withTimeoutOrNull(SHUTDOWN_GRACE) { clicks.join() } }
         components.close()
     }

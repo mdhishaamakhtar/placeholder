@@ -14,6 +14,11 @@ kotlin {
 
 application {
     mainClass.set("io.ktor.server.netty.EngineMain")
+    // What the server needs however it's started. Netty loads native code, which Java 25 wants allowed by name;
+    // preview cards are drawn with Java2D on a machine with no display; and a JVM that has run out of memory is
+    // better restarted than left limping. How much memory it gets is the deployment's business: see JAVA_OPTS.
+    applicationDefaultJvmArgs =
+        listOf("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true", "-XX:+ExitOnOutOfMemoryError")
 }
 
 dependencies {

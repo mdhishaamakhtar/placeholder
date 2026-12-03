@@ -5,6 +5,7 @@ import dev.placeholder.server.analytics.ClickConsumer
 import dev.placeholder.server.analytics.ClickDays
 import dev.placeholder.server.analytics.ClickProducer
 import dev.placeholder.server.analytics.ClickStore
+import dev.placeholder.server.analytics.InProcessClickLog
 import dev.placeholder.server.infra.Database
 import dev.placeholder.server.infra.Kafka
 import dev.placeholder.server.infra.Redis
@@ -50,7 +51,7 @@ import kotlin.uuid.Uuid
 
 class AnalyticsTest {
     private fun withApp(
-        kafka: Kafka = TestEnv.kafka(),
+        kafka: Kafka? = TestEnv.kafka(),
         block: suspend ApplicationTestBuilder.(newClient: suspend () -> HttpClient) -> Unit,
     ) = testApplication {
         val config = TestEnv.config()
@@ -106,8 +107,13 @@ class AnalyticsTest {
     }
 
     @Test
-    fun visitsFlowThroughKafkaAndAreCountedOnce() =
-        withApp { newClient ->
+    fun visitsFlowThroughKafkaAndAreCountedOnce() = visitsAreCountedOnce(TestEnv.kafka())
+
+    @Test
+    fun visitsAreCountedOnceWithoutKafka() = visitsAreCountedOnce(kafka = null)
+
+    private fun visitsAreCountedOnce(kafka: Kafka?) =
+        withApp(kafka) { newClient ->
             val owner = newClient()
             val slug = owner.createLink()
             val visitor = newClient()
@@ -254,6 +260,76 @@ class AnalyticsTest {
                 }
             }
         }
+
+    @Test
+    fun withoutKafkaAPoisonedRollupRowIsSkippedAndTheRestAreCounted() =
+        runBlocking {
+            Database(TestEnv.config()).use { db ->
+                val store = ClickStore(db)
+                val poisoned = "p" + Uuid.random().toString().take(6)
+                val healthy = "h" + Uuid.random().toString().take(6)
+                val today = LocalDate.now(ZoneOffset.UTC)
+                db.query {
+                    ClickDays.insert {
+                        it[slug] = poisoned
+                        it[day] = today
+                        it[visits] = 0
+                        it[visitors] = byteArrayOf(1, 2, 3)
+                    }
+                }
+
+                val registry = SimpleMeterRegistry()
+                val log = InProcessClickLog(store, registry)
+                // Queued before anything reads them, so all six are one batch, the poisoned link's clicks first.
+                repeat(3) { log.record(Click(Uuid.random(), poisoned, System.currentTimeMillis(), "v$it")) }
+                repeat(3) { log.record(Click(Uuid.random(), healthy, System.currentTimeMillis(), "v$it")) }
+                coroutineScope {
+                    val job = log.start(this)
+                    eventually({ store.stats(healthy, today).visits }) { it == 3L }
+                    job.cancelAndJoin()
+                }
+                assertEquals(3.0, registry.counter("clicks.dropped", "reason", "poison").count())
+                assertEquals(3.0, registry.counter("clicks.ingested").count())
+            }
+        }
+
+    @Test
+    fun withoutKafkaClicksStillWaitingWhenTheServerStopsAreCounted() =
+        runBlocking {
+            Database(TestEnv.config()).use { db ->
+                val store = ClickStore(db)
+                val slug = "w" + Uuid.random().toString().take(6)
+                val today = LocalDate.now(ZoneOffset.UTC)
+                val registry = SimpleMeterRegistry()
+                val log = InProcessClickLog(store, registry)
+                // Twenty batches' worth: the log is stopped as soon as the first has landed, with the rest waiting.
+                repeat(20_000) { log.record(Click(Uuid.random(), slug, System.currentTimeMillis(), "v${it % 100}")) }
+                coroutineScope {
+                    val job = log.start(this)
+                    eventually({ store.stats(slug, today).visits }) { it > 0L }
+                    job.cancelAndJoin()
+                }
+                assertEquals(20_000L, store.stats(slug, today).visits)
+
+                // Stopped: a click that arrives now has nobody to write it, so it's refused and counted.
+                log.record(Click(Uuid.random(), slug, System.currentTimeMillis(), "late"))
+                assertEquals(1.0, registry.counter("clicks.dropped", "reason", "not_accepted").count())
+            }
+        }
+
+    @Test
+    fun withoutKafkaAFullQueueDropsClicksInsteadOfGrowing() {
+        val config = TestEnv.config()
+        Database(config).use { db ->
+            val registry = SimpleMeterRegistry()
+            // Never started, so nothing drains it.
+            val log = InProcessClickLog(ClickStore(db), registry, capacity = 2)
+            repeat(5) { log.record(Click(Uuid.random(), "full", System.currentTimeMillis(), "v$it")) }
+            assertEquals(2.0, registry.counter("clicks.recorded").count())
+            assertEquals(3.0, registry.counter("clicks.dropped", "reason", "not_accepted").count())
+            assertEquals(2.0, registry.get("clicks.waiting").gauge().value())
+        }
+    }
 
     @Test
     fun uniqueVisitorsAreEstimatedClosely() =

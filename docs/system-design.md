@@ -115,6 +115,10 @@ Every redirect is also a write, so counting visits must not touch the request's 
 - **Bots don't count.** Link-preview fetchers (Slack, Discord, WhatsApp, crawlers) identify themselves and are skipped.
 - **Ready before serving.** The producer can't send until it knows the topic's partitions, so a starting server waits up to 10 seconds for Kafka before it takes traffic. If Kafka is down, it starts anyway: redirects don't need Kafka.
 
+### Without Kafka
+
+Kafka is one of two carriers behind the same interface, and a deployment that is one small server can leave it out ([0010](adr/0010-kafka-is-optional.md)): with no Kafka address set, a redirect puts the click on a bounded queue in the server's memory, and one coroutine writes the queue to Postgres in batches through the same ingest. The write is still off the request and each click is still counted once. What's given up is what the broker was for: clicks that are waiting die with the process if it is killed, and there is no log to replay and no dead-letter topic. The live site runs this way; everything measured in this document is with Kafka.
+
 Owners see each link's visit count in "Your links", and a page per link at `/stats/{slug}`: the last 30 days in a sentence and a bar per day, read from `GET /api/snips/{slug}/stats`.
 
 ### Why Kafka, and what changed on the way
@@ -161,7 +165,8 @@ Every server exposes Prometheus metrics at `/metrics`, behind a bearer token (`M
 | `ktor_http_server_requests_seconds` | Rate, status and latency histogram per route. |
 | `snip_lookups_total{layer}` | Where answers come from: `local`, `redis`, `redis_missing`, `database`, `coalesced`. |
 | `clicks_recorded_total`, `clicks_ingested_total`, `clicks_duplicates_total` | Clicks in, clicks counted, redeliveries recognised. |
-| `clicks_dropped_total{reason}` | Clicks lost: `not_accepted` (producer buffer full), `undelivered` (Kafka down over 2 minutes), `unreadable`, `poison` (set aside on `clicks.dead`). Should stay at zero. |
+| `clicks_dropped_total{reason}` | Clicks lost: `not_accepted` (producer buffer full), `undelivered` (Kafka down over 2 minutes), `unreadable`, `poison` (set aside on `clicks.dead`). Should stay at zero. Without Kafka: `not_accepted` is a full queue, `undelivered` is clicks that couldn't be written when the server stopped, and `poison` clicks are only logged. |
+| `clicks_waiting` | Without Kafka: clicks in the server's queue, not yet in Postgres. Near zero unless Postgres is down. |
 | `kafka_producer_record_send_total`, `kafka_producer_record_error_total` | From Kafka's own client metrics: sends, and send attempts that failed and were retried. |
 | `kafka_consumer_fetch_manager_records_lag_max` | How far behind each consumer is. Grows during a Postgres outage, then drains. |
 | `kafka_consumer_coordinator_rebalance_total` | Partition reassignments: a server joined, left, or died. |

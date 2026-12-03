@@ -2,9 +2,7 @@ package dev.placeholder.server.analytics
 
 import dev.placeholder.server.infra.Kafka
 import io.micrometer.core.instrument.MeterRegistry
-import io.micrometer.core.instrument.Timer
 import io.micrometer.core.instrument.binder.kafka.KafkaClientMetrics
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -35,23 +33,19 @@ import kotlin.time.Duration.Companion.seconds
  * If an instance dies between the two commits, whoever gets its partitions reads the batch again, and [ClickStore]
  * skips the ids it has already counted. At-least-once delivery plus an idempotent write is exactly-once counting.
  *
- * A batch that fails for a reason no retry will fix (a rollup row that can't be read, say) is taken one click at
- * a time: the clicks that fail on their own go to [deadLetterTopic] with the reason, the rest are counted, and the
- * partition moves on. Without that, one bad record would stall every click behind it for good.
+ * A click that can never be counted (see [ClickIngest]) goes to [deadLetterTopic] as it arrived, with the reason in
+ * a header, and the partition moves on.
  */
 class ClickConsumer(
     private val kafka: Kafka,
     private val topic: String,
     private val deadLetterTopic: String,
-    private val store: ClickStore,
+    store: ClickStore,
     private val registry: MeterRegistry,
 ) {
     private val log = LoggerFactory.getLogger(ClickConsumer::class.java)
-    private val ingested = registry.counter("clicks.ingested")
-    private val duplicates = registry.counter("clicks.duplicates")
+    private val ingest = ClickIngest(store, registry)
     private val unreadable = registry.counter("clicks.dropped", "reason", "unreadable")
-    private val poison = registry.counter("clicks.dropped", "reason", "poison")
-    private val batchTimer = Timer.builder("clicks.ingest").publishPercentiles(0.5, 0.99).register(registry)
 
     /**
      * Starts consuming until [scope] is cancelled. A Kafka consumer must only ever be used from one thread, so it
@@ -94,26 +88,14 @@ class ClickConsumer(
             if (records.isEmpty) continue
             val batch = read(records)
 
-            val failure = attempt { count(batch) }
+            val failure = ingest.deliver(batch, Read::click) { entry, reason -> deadLetter(entry, reason, deadLetters) }
             if (failure != null) {
-                val setAside =
-                    if (failure.isTransient()) {
-                        failure
-                    } else {
-                        log.warn(
-                            "A batch can't be counted as it is, taking it one click at a time: {}",
-                            failure.toString(),
-                        )
-                        attempt { quarantine(batch, deadLetters) }
-                    }
-                if (setAside != null) {
-                    // Not committed, so still ours to count: go back to the start of the batch and try again later.
-                    records.partitions().forEach { consumer.seek(it, records.records(it).first().offset()) }
-                    log.warn("Retrying the batch in {}: {}", backoff, setAside.message)
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
-                    continue
-                }
+                // Not committed, so still ours to count: go back to the start of the batch and try again later.
+                records.partitions().forEach { consumer.seek(it, records.records(it).first().offset()) }
+                log.warn("Retrying the batch in {}: {}", backoff, failure.message)
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
+                continue
             }
             backoff = MIN_BACKOFF
             commit(consumer)
@@ -131,40 +113,16 @@ class ClickConsumer(
         return readable
     }
 
-    private suspend fun count(batch: List<Read>) {
-        if (batch.isEmpty()) return
-        val started = System.nanoTime()
-        val fresh = store.ingest(batch.map { it.click })
-        batchTimer.record(Duration.ofNanos(System.nanoTime() - started))
-        ingested.increment(fresh.toDouble())
-        duplicates.increment((batch.size - fresh).toDouble())
-    }
-
-    /**
-     * Counts the batch one click at a time. A click that fails on its own, for a reason that won't change, is
-     * sent to the dead-letter topic as it arrived, with the reason in a header, and counted in `clicks.dropped`.
-     * A transient failure, or the dead-letter send failing, is thrown so the whole batch is retried later.
-     */
-    private suspend fun quarantine(
-        batch: List<Read>,
+    /** Sends a click that can never be counted to the dead-letter topic, and waits until Kafka has it. */
+    private suspend fun deadLetter(
+        entry: Read,
+        reason: String,
         deadLetters: KafkaProducer<String, String>,
     ) {
-        for (entry in batch) {
-            val failure = attempt { count(listOf(entry)) } ?: continue
-            if (failure.isTransient()) throw failure
-            val reason = failure.toString()
-            log.warn(
-                "Click {} for /{} can't be counted, moving it to {}: {}",
-                entry.click.id,
-                entry.click.slug,
-                deadLetterTopic,
-                reason,
-            )
-            val record = ProducerRecord(deadLetterTopic, entry.record.key(), entry.record.value())
-            record.headers().add(REASON_HEADER, reason.take(REASON_CHARS).encodeToByteArray())
-            runInterruptible { deadLetters.send(record).get() }
-            poison.increment()
-        }
+        log.warn("Moving click {} to {}", entry.click.id, deadLetterTopic)
+        val record = ProducerRecord(deadLetterTopic, entry.record.key(), entry.record.value())
+        record.headers().add(REASON_HEADER, reason.take(REASON_CHARS).encodeToByteArray())
+        runInterruptible { deadLetters.send(record).get() }
     }
 
     private fun commit(consumer: KafkaConsumer<String, String>) {
@@ -181,17 +139,6 @@ class ClickConsumer(
             log.warn("Offsets not committed, will commit with the next batch: {}", e.message)
         }
     }
-
-    /** Runs [block] and returns what it threw, if anything. Cancellation is never caught. */
-    private inline fun attempt(block: () -> Unit): Exception? =
-        try {
-            block()
-            null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e
-        }
 
     /** A click as it came off the topic, kept with its record so it can be forwarded unchanged. */
     private class Read(
