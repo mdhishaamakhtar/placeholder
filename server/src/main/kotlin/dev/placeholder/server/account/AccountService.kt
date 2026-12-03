@@ -113,13 +113,13 @@ class AccountService(
     }
 
     // Argon2 is deliberately slow; keep it off the request threads.
-    private suspend fun hash(password: String): String = withContext(Dispatchers.Default) { argon2(password) }
+    private suspend fun hash(password: String): String = withContext(HASHING) { argon2(password) }
 
     private suspend fun verify(
         password: String,
         hash: String,
     ): Boolean =
-        withContext(Dispatchers.Default) {
+        withContext(HASHING) {
             Password.check(password, hash).with(ARGON2)
         }
 
@@ -138,6 +138,14 @@ class AccountService(
         // OWASP's recommended Argon2id settings: 19 MiB memory, 2 iterations, 1 lane, a 32-byte hash, a 16-byte salt.
         private val ARGON2: Argon2Function = Argon2Function.getInstance(19_456, 2, 1, 32, Argon2.ID)
         private const val SALT_BYTES = 16
+
+        /**
+         * Where passwords are hashed and checked, a few at a time. Each one holds Argon2's 19 MiB for as long as it
+         * runs, so the number running at once is bounded by memory, not by how many cores there are: a burst of
+         * sign-ins waits its turn (a hash takes a fraction of a second) instead of asking for more heap than a
+         * small server has.
+         */
+        private val HASHING = Dispatchers.Default.limitedParallelism(2)
 
         private fun argon2(password: String): String =
             Password

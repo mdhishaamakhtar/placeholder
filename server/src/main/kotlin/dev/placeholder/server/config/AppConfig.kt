@@ -26,8 +26,11 @@ data class AppConfig(
     val proxyHops: Int,
     /** Sign-ups and sign-ins per minute, per client. Argon2 is costly by design, so this stays tight. */
     val authPerMinute: Long,
-    /** Kafka brokers to bootstrap from, comma-separated. Clicks travel through Kafka on their way to Postgres. */
-    val kafkaBootstrapServers: String,
+    /**
+     * Kafka brokers to bootstrap from, comma-separated. Clicks travel through Kafka on their way to Postgres.
+     * Null runs without Kafka: clicks wait in the server's own memory instead.
+     */
+    val kafkaBootstrapServers: String?,
     /** Copies of each click partition Kafka keeps: 1 on a laptop, 3 in production. */
     val kafkaReplicationFactor: Short,
     /** Key for the HMAC that turns an IP and user agent into an anonymous visitor id. Shared by every instance. */
@@ -74,7 +77,7 @@ data class AppConfig(
                 clientIpHeader = required("clientIpHeader"),
                 proxyHops = required("proxyHops").toInt().also { require(it >= 1) { "proxyHops must be at least 1" } },
                 authPerMinute = required("rateLimit.authPerMinute").toLong(),
-                kafkaBootstrapServers = required("kafka.bootstrapServers"),
+                kafkaBootstrapServers = value("kafka.bootstrapServers"),
                 kafkaReplicationFactor = required("kafka.replicationFactor").toShort(),
                 visitorKey = value("analytics.visitorKey") ?: DEV_VISITOR_KEY,
                 metricsToken = value("metrics.token"),

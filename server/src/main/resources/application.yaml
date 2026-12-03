@@ -37,6 +37,8 @@ placeholder:
 
   kafka:
     # Clicks travel through Kafka on their way to Postgres, so a redirect never waits on a database write.
+    # Leave empty to run without Kafka. Clicks then wait in the server's memory, which suits one small server:
+    # they are still counted off the request, but the ones waiting are lost if the server is killed.
     bootstrapServers: "$KAFKA_BOOTSTRAP_SERVERS:localhost:9092"
     # Copies of each partition. 1 for a single local broker; 3 in production, so a broker can fail without loss.
     replicationFactor: "$KAFKA_REPLICATION_FACTOR:1"

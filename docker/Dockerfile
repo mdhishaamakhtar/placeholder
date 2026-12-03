@@ -11,8 +11,11 @@ WORKDIR /app
 COPY --from=build /src/server/build/install/server /app
 COPY --from=build /src/web/build/site /app/web
 
+# JAVA_OPTS is the memory policy, and only that: by default the heap may grow to three quarters of whatever the
+# container is given, which suits a server that should use the machine it's on. A deployment that pays for memory
+# by the megabyte sets JAVA_OPTS itself (the README has the values the live site runs with).
 ENV WEB_ROOT=/app/web \
-    JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true"
+    JAVA_OPTS="-XX:MaxRAMPercentage=75"
 USER app
 EXPOSE 8080
 # bash, not sh: /dev/tcp is a bash feature, and the JRE image ships no curl.

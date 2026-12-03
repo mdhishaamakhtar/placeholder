@@ -72,6 +72,7 @@ It's written in Kotlin from the database to the browser, and built as a system d
 - **One language, one deployable.** The browser app is Kotlin compiled to JavaScript with Kobweb; the server is Ktor. They share one module of request and response types and validation rules, so the page never promises something the API rejects.
 - **Three cache layers for reads.** Each app keeps hot snips in memory, then Redis, then Postgres. Links made before accounts existed can never change, so they're cached forever, by browsers and CDNs too. Links with an owner can be edited, so browsers revalidate them by version (a cheap `304`), and an edit tells every app instance to drop its copy through Redis pub/sub.
 - **Redis is optional.** If it's slow or down, the app keeps serving from Postgres, and rate limits fail open rather than taking the site down.
+- **So is Kafka.** With no Kafka address set, visits wait in a bounded queue in the server's memory and are written to Postgres in batches, still off the request and still counted once. It suits one small server, which is how the live site runs; the design and the benchmarks are with Kafka.
 - **A viral link reaches the database once per server, not once per request.** Concurrent misses for the same link wait for one lookup instead of each making their own.
 - **Visits are counted exactly once, off the request path.** A redirect hands the visit to Kafka's producer, which never blocks it. Visits are keyed by link, and a consumer group (one consumer per server) writes them to Postgres in batches, committing offsets only after the database commits. Delivery is at-least-once, and every visit carries an id that Postgres uses to skip repeats, so each is counted once. Unique visitors are HyperLogLog sketches, merged across days, and no IP address is stored. If Postgres is down, visits wait in Kafka; if Kafka is down, each server holds them for up to two minutes. A visit that can't be counted for a reason no retry will fix goes to a dead-letter topic with the reason, so one bad record never stalls the ones behind it.
 - **Accounts are deliberately boring.** Passwords are hashed with Argon2id at OWASP settings. Sessions are random tokens, stored only as a SHA-256 hash, in an HttpOnly, SameSite=Lax cookie, and signing out revokes them on the server. Writes that carry the cookie must come from the site's own origin. Sign-ins are rate-limited per IP and per email, and a wrong email gets exactly the same answer as a wrong password. (Sign-up does say when an address is already taken; the alternative needs email delivery, which this app doesn't have.)
@@ -183,6 +184,7 @@ Settings live in [`server/src/main/resources/application.yaml`](./server/src/mai
 | `DATABASE_URL` | `jdbc:postgresql://localhost:5432/placeholder` | Postgres JDBC URL |
 | `DATABASE_USER` / `DATABASE_PASSWORD` | `placeholder` | Postgres credentials |
 | `DATABASE_POOL_SIZE` | `16` | Connections per app instance |
+| `JAVA_OPTS` | `-XX:MaxRAMPercentage=75` in the Docker image | The JVM's memory policy. By default the heap may grow to three quarters of the container's memory; [Deployment](#deployment) has the settings for a small one. |
 | `REDIS_URL` | `redis://localhost:6379` | Leave empty to run without Redis |
 | `WEB_ROOT` | empty | Folder with the built site (`web/build/site`). Empty runs the API alone. |
 | `TRUST_PROXY_HEADERS` | `false` | Trust `X-Forwarded-*`. Only behind a proxy you control. |
@@ -190,18 +192,29 @@ Settings live in [`server/src/main/resources/application.yaml`](./server/src/mai
 | `PROXY_HOPS` | `1` | How many proxies you control are in front of the app; the client's address is read that many entries from the end of `X-Forwarded-For`. |
 | `CREATES_PER_MINUTE` | `30` | New links per client per minute |
 | `AUTH_PER_MINUTE` | `10` | Sign-ups and sign-ins per client per minute |
-| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka brokers, comma-separated. Clicks travel through the `clicks` topic, which the app creates. |
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka brokers, comma-separated. Clicks travel through the `clicks` topic, which the app creates. Leave empty to run without Kafka: clicks then wait in the server's memory ([0010](./docs/adr/0010-kafka-is-optional.md)). |
 | `KAFKA_REPLICATION_FACTOR` | `1` | Copies of each partition when the topic is created: 1 for one local broker, 3 in production. |
 | `VISITOR_KEY` | empty (a development stand-in) | Secret for anonymous visitor ids: a long random value, the same on every instance. Required once `PUBLIC_BASE_URL` is `https://`. |
 | `METRICS_TOKEN` | empty (metrics open) | Bearer token Prometheus presents to read `/metrics`. Required once `PUBLIC_BASE_URL` is `https://`. |
 
 ## Deployment
 
-The live site at [placeholder.hishaam.dev](https://placeholder.hishaam.dev) runs on Railway as one instance each of the app, Postgres, Redis and Kafka, behind Railway's edge and CDN. Railway builds `docker/Dockerfile` from `master` on every push. The multi-instance figures in the benchmarks come from the local stack, not the live site.
+The live site at [placeholder.hishaam.dev](https://placeholder.hishaam.dev) runs on Railway as one instance each of the app, Postgres and Redis, behind Railway's edge and CDN. Railway builds `docker/Dockerfile` from `master` on every push.
+
+It is a demonstration with a handful of visits a day, on a host that bills for memory in use, so it runs small: without Kafka ([0010](./docs/adr/0010-kafka-is-optional.md)), and with the JVM told to stay small rather than to use the machine. Kafka and the multi-instance figures in the benchmarks come from the local stack, not the live site.
+
+| Variable | Live site | Why |
+|---|---|---|
+| `KAFKA_BOOTSTRAP_SERVERS` | empty | No broker: clicks wait in the server's memory. An idle broker held more memory than everything else together. |
+| `JAVA_OPTS` | `-XX:+UseSerialGC -Xmx128m -XX:TieredStopAtLevel=1` | A 128 MB heap, the collector with the least overhead, and only the first-tier JIT compiler, which gives up peak speed the site never needs for about 40 MB less compiled code and compiler memory. |
+| `MALLOC_ARENA_MAX` | `2` | Stops glibc keeping a separate memory pool per thread, most of it unused. |
+| `DATABASE_POOL_SIZE` | `4` | One server with little traffic doesn't need 16 connections held open. |
+
+With these the app holds about 250 MB instead of about 440 MB.
 
 ## Tests
 
-Server tests run against real Postgres and Redis through Testcontainers, so Docker must be running. They cover redirects, storage and reads, validation and size limits (with and without a Content-Length), Prettify, rate limits, running without Redis, 404 and 410 pages (including over gzip), theme rendering, the security headers, meta tags that hostile pastes can't break out of, the metrics token, the settings refused over HTTPS, accounts: sign-up and sign-in, session revocation, the cross-site write check, ownership and edit permissions, expiry, and an edit on one app instance reaching another instance's cache; and click analytics against a real Kafka: visits counted once end to end, bots skipped, redirects still working with Kafka unreachable, a redelivered batch not counted twice, a batch a dead consumer never committed counted by another, a poisoned rollup row dead-lettered without stalling its partition, which failures are retried and which aren't, unique-visitor estimates within 3%, and stats visible only to the owner. The shared rules (link detection, slugs, sign-in redirects) and the editor's state holder are tested in a headless browser, the shared rules on the JVM too.
+Server tests run against real Postgres and Redis through Testcontainers, so Docker must be running. They cover redirects, storage and reads, validation and size limits (with and without a Content-Length), Prettify, rate limits, running without Redis, 404 and 410 pages (including over gzip), theme rendering, the security headers, meta tags that hostile pastes can't break out of, the metrics token, the settings refused over HTTPS, accounts: sign-up and sign-in, session revocation, the cross-site write check, ownership and edit permissions, expiry, and an edit on one app instance reaching another instance's cache; and click analytics against a real Kafka: visits counted once end to end, bots skipped, redirects still working with Kafka unreachable, a redelivered batch not counted twice, a batch a dead consumer never committed counted by another, a poisoned rollup row dead-lettered without stalling its partition, which failures are retried and which aren't, unique-visitor estimates within 3%, and stats visible only to the owner; and click analytics without Kafka: visits counted once end to end, a poisoned rollup row skipped without stalling the rest, a full queue dropping clicks instead of growing, and clicks still waiting when the server stops being counted. The shared rules (link detection, slugs, sign-in redirects) and the editor's state holder are tested in a headless browser, the shared rules on the JVM too.
 
 CI runs all of it, plus a production build of the site, on every push and pull request.
 
@@ -223,7 +236,7 @@ server/              Ktor
   http/                routes, plugins, error handling, sessions, the page head (AppShell)
   account/             users, sessions, Argon2id password hashing
   snip/                snips: service, repository, read-through cache, slugs
-  analytics/           Kafka producer and consumer for clicks, daily rollups with visitor sketches
+  analytics/           clicks through Kafka or an in-process queue, daily rollups with visitor sketches
   prettify/            JSON, SQL, HTML, and XML formatters
   og/                  link-preview cards drawn with Java2D
   infra/               database, Redis, Kafka, cross-instance eviction, rate limits, cleanup
