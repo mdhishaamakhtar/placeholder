@@ -41,7 +41,8 @@ class SnipCache(
     /**
      * A lookup that finds nothing completes with null, which Caffeine doesn't keep: misses go to Redis next time.
      * Entries are dropped ten minutes after they were loaded, however popular, so an edit whose invalidation never
-     * arrived (Redis was down) is out of date for ten minutes at most.
+     * arrived is out of date in this layer for ten minutes at most. If Redis missed the
+     * edit too, its old copy lasts until it expires ([HIT_TTL_SECONDS]).
      */
     private val local: AsyncCache<String, Snip?> =
         Caffeine

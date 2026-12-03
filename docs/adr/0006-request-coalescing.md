@@ -2,7 +2,7 @@
 
 ## Problem
 
-A link gets posted somewhere big before any cache holds it, or right after an edit evicted it everywhere. Hundreds of requests arrive in the same millisecond, each misses the in-memory cache, and each asks Redis and then Postgres for the same row. That's a cache stampede, and it hits the database at exactly the moment traffic peaks.
+A link gets posted somewhere big before any cache holds it, or right after an edit evicted it from every server's memory. Hundreds of requests arrive in the same millisecond, each misses the in-memory cache, and each asks Redis for the same link, and Postgres too if Redis doesn't have it. That's a cache stampede, and it hits the shared stores at exactly the moment traffic peaks.
 
 ## Decision
 
