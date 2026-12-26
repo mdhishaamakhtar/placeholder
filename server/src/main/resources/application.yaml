@@ -5,6 +5,9 @@ ktor:
   deployment:
     port: "$PORT:8080"
   application:
+    # Longer than the server waits for Kafka before it starts without it. Ktor's default (10 seconds) is no longer than
+    # that wait, so with Kafka down it stopped the server instead.
+    startupTimeoutMillis: 60000
     modules:
       - dev.placeholder.server.ApplicationKt.module
 

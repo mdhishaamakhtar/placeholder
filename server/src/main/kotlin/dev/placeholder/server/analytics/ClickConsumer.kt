@@ -56,8 +56,8 @@ class ClickConsumer(
         val thread = Executors.newSingleThreadExecutor { Thread(it, "click-consumer") }
         val job =
             scope.launch(thread.asCoroutineDispatcher()) {
-                kafka.consumer(GROUP, BATCH_SIZE).use { consumer ->
-                    kafka.producer(maxBlock = DEAD_LETTER_WAIT).use { deadLetters ->
+                kafka.untilReachable { consumer(GROUP, BATCH_SIZE) }.use { consumer ->
+                    kafka.untilReachable { producer(maxBlock = DEAD_LETTER_WAIT) }.use { deadLetters ->
                         KafkaClientMetrics(consumer).use { metrics ->
                             metrics.bindTo(registry)
                             consumer.subscribe(listOf(topic))

@@ -1,6 +1,7 @@
 package dev.placeholder.server.infra
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
@@ -14,14 +15,35 @@ import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.errors.TopicExistsException
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.ExecutionException
+import kotlin.time.Duration.Companion.seconds
 
 /** Where Kafka is, and how this app's producers and consumers are set up to talk to it. */
 class Kafka(
     private val bootstrapServers: String,
     private val replicationFactor: Short,
 ) {
+    private val log = LoggerFactory.getLogger(Kafka::class.java)
+
+    /**
+     * Runs [attempt] until Kafka lets it succeed. Everything that needs Kafka at startup goes through here, building
+     * a client included: that throws when none of Kafka's names resolve, as when its container is stopped.
+     */
+    suspend fun <T> untilReachable(attempt: suspend Kafka.() -> T): T {
+        var backoff = MIN_BACKOFF
+        while (true) {
+            try {
+                return attempt()
+            } catch (e: KafkaException) {
+                log.warn("Kafka unavailable, retrying in {}: {}", backoff, (e.cause ?: e).message)
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
+            }
+        }
+    }
+
     /**
      * A producer that, by default, never blocks its caller. Sends are appended to an in-memory buffer and shipped
      * in compressed batches by the client's own thread; if the buffer is full or the topic's partitions aren't
@@ -92,4 +114,9 @@ class Kafka(
                 }
             }
         }
+
+    private companion object {
+        val MIN_BACKOFF = 1.seconds
+        val MAX_BACKOFF = 30.seconds
+    }
 }

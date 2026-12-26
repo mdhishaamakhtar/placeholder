@@ -187,7 +187,7 @@ class AnalyticsTest {
                 val store = ClickStore(db)
                 val slug = "a" + Uuid.random().toString().take(6)
                 ClickProducer(kafka, topic, SimpleMeterRegistry()).use { producer ->
-                    producer.awaitPartitions()
+                    producer.connect()
                     (1..3).forEach {
                         producer.record(Click(Uuid.random(), slug, System.currentTimeMillis(), "visitor-$it"))
                     }
@@ -234,7 +234,7 @@ class AnalyticsTest {
                 }
 
                 ClickProducer(kafka, topic, SimpleMeterRegistry()).use { producer ->
-                    producer.awaitPartitions()
+                    producer.connect()
                     repeat(3) { producer.record(Click(Uuid.random(), poisoned, System.currentTimeMillis(), "v$it")) }
                     repeat(3) { producer.record(Click(Uuid.random(), healthy, System.currentTimeMillis(), "v$it")) }
                 }
