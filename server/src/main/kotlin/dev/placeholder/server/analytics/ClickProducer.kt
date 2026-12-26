@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.binder.kafka.KafkaClientMetrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.KafkaException
 import org.slf4j.LoggerFactory
@@ -23,18 +24,22 @@ import kotlin.time.Duration.Companion.milliseconds
  * slowing down or failing the redirect is not.
  */
 class ClickProducer(
-    kafka: Kafka,
+    private val kafka: Kafka,
     private val topic: String,
-    registry: MeterRegistry,
+    private val registry: MeterRegistry,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(ClickProducer::class.java)
-    private val producer = kafka.producer()
-    private val metrics = KafkaClientMetrics(producer).apply { bindTo(registry) }
+
+    /** Null until [connect] has reached Kafka. */
+    @Volatile
+    private var producer: KafkaProducer<String, String>? = null
+    private var metrics: KafkaClientMetrics? = null
     private val recorded = registry.counter("clicks.recorded")
     private val notAccepted = dropped(registry, "not_accepted")
     private val undelivered = dropped(registry, "undelivered")
 
     fun record(click: Click) {
+        val producer = producer ?: return notAccepted.increment()
         try {
             producer.send(ProducerRecord(topic, click.slug, click.toJson())) { _, error ->
                 // Not sent: the buffer was full, Kafka's partitions weren't known, or Kafka stayed down for 2 minutes.
@@ -53,25 +58,29 @@ class ClickProducer(
     }
 
     /**
-     * Waits until the producer knows the topic's partitions. It's set never to wait for them on a send, so until it
-     * knows them every send fails; this asks until Kafka answers.
+     * Gets ready to send, which takes as long as Kafka takes to answer; until then every click is dropped. The
+     * producer is set never to wait for the topic's partitions on a send, so this asks for them first.
      */
-    suspend fun awaitPartitions() =
+    suspend fun connect() {
+        val connected = kafka.untilReachable { producer() }
+        metrics = KafkaClientMetrics(connected).apply { bindTo(registry) }
+        producer = connected
         withContext(Dispatchers.IO) {
             while (true) {
                 try {
-                    producer.partitionsFor(topic)
+                    connected.partitionsFor(topic)
                     return@withContext
                 } catch (_: KafkaException) {
                     delay(RETRY)
                 }
             }
         }
+    }
 
     /** Sends what's still buffered (waiting a few seconds at most), then closes. */
     override fun close() {
-        producer.close(Duration.ofSeconds(5))
-        metrics.close()
+        producer?.close(Duration.ofSeconds(5))
+        metrics?.close()
     }
 
     private companion object {

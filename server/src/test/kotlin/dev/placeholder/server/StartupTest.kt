@@ -9,7 +9,13 @@ import kotlin.test.assertEquals
 /** Starts the server the way production does: from application.yaml, through [module]. */
 class StartupTest {
     @Test
-    fun theServerStartsWhileKafkaIsUnreachable() =
+    fun theServerStartsWhileKafkaRefusesConnections() = assertStartsWithKafkaAt("localhost:1")
+
+    /** What a stopped container looks like: its name is gone from DNS too. */
+    @Test
+    fun theServerStartsWhileKafkasNameDoesNotResolve() = assertStartsWithKafkaAt("kafka.invalid:9092")
+
+    private fun assertStartsWithKafkaAt(bootstrapServers: String) =
         testApplication {
             val config = TestEnv.config()
             configure("application.yaml") {
@@ -18,7 +24,7 @@ class StartupTest {
                 put("placeholder.database.user", config.databaseUser)
                 put("placeholder.database.password", config.databasePassword)
                 put("placeholder.redis.url", config.redisUrl.orEmpty())
-                put("placeholder.kafka.bootstrapServers", "localhost:1")
+                put("placeholder.kafka.bootstrapServers", bootstrapServers)
             }
             startApplication()
 
