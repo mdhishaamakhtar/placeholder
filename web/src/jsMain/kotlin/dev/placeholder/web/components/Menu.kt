@@ -36,7 +36,6 @@ fun <T> ChoiceMenu(
     value: T,
     onChange: (T) -> Unit,
     id: String,
-    alignStart: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     var active by remember { mutableIntStateOf(0) }
@@ -138,7 +137,6 @@ fun <T> ChoiceMenu(
         Ul({
             id("$id-list")
             classes("menu-list")
-            if (alignStart) classes("start")
             attr("role", "listbox")
             attr("aria-label", label)
             attr("data-open", open.toString())

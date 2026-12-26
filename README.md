@@ -16,7 +16,8 @@ It's written in Kotlin from the database to the browser, and built as a system d
 ## What It Does
 
 - Shortens URLs, with instant `302` redirects served from an in-memory cache
-- Shares code with language detection, syntax highlighting, and Prettify for JSON, SQL, HTML, and XML
+- Shares code with language detection, syntax highlighting for 146 languages, and Prettify for JSON, SQL, HTML, and XML
+- Edits like a code editor: Tab and Shift+Tab indent, brackets match and close, keywords and names complete, and find and replace works in a paste of any size
 - Shares text and Markdown as a quiet, readable page
 - Accounts with email and password: your links on every device, edit them in place, or set them to expire. Making links needs an account; opening them never does
 - Visits for every link you make: a count in your list, and a page per link with unique visitors and the last 30 days, day by day. Counted off the request path, so redirects never wait on them
@@ -214,7 +215,7 @@ With these the app holds about 250 MB instead of about 440 MB.
 
 ## Tests
 
-Server tests run against real Postgres and Redis through Testcontainers, so Docker must be running. They cover redirects, storage and reads, validation and size limits (with and without a Content-Length), Prettify, rate limits, running without Redis, 404 and 410 pages (including over gzip), theme rendering, the security headers, meta tags that hostile pastes can't break out of, the metrics token, the settings refused over HTTPS, accounts: sign-up and sign-in, session revocation, the cross-site write check, ownership and edit permissions, expiry, and an edit on one app instance reaching another instance's cache; and click analytics against a real Kafka: visits counted once end to end, bots skipped, redirects still working with Kafka unreachable, a redelivered batch not counted twice, a batch a dead consumer never committed counted by another, a poisoned rollup row dead-lettered without stalling its partition, which failures are retried and which aren't, unique-visitor estimates within 3%, and stats visible only to the owner; and click analytics without Kafka: visits counted once end to end, a poisoned rollup row skipped without stalling the rest, a full queue dropping clicks instead of growing, and clicks still waiting when the server stops being counted. The shared rules (link detection, slugs, sign-in redirects) and the editor's state holder are tested in a headless browser, the shared rules on the JVM too.
+Server tests run against real Postgres and Redis through Testcontainers, so Docker must be running. They cover redirects, storage and reads, validation and size limits (with and without a Content-Length), Prettify, rate limits, running without Redis, 404 and 410 pages (including over gzip), theme rendering, the security headers, meta tags that hostile pastes can't break out of, the metrics token, the settings refused over HTTPS, accounts: sign-up and sign-in, session revocation, the cross-site write check, ownership and edit permissions, expiry, and an edit on one app instance reaching another instance's cache; and click analytics against a real Kafka: visits counted once end to end, bots skipped, redirects still working with Kafka unreachable, a redelivered batch not counted twice, a batch a dead consumer never committed counted by another, a poisoned rollup row dead-lettered without stalling its partition, which failures are retried and which aren't, unique-visitor estimates within 3%, and stats visible only to the owner; and click analytics without Kafka: visits counted once end to end, a poisoned rollup row skipped without stalling the rest, a full queue dropping clicks instead of growing, and clicks still waiting when the server stops being counted. The shared rules (link detection, slugs, sign-in redirects), the editor's state holder, its keys, language detection, and a highlighting grammar for every language in the menu are tested in a headless browser, the shared rules on the JVM too.
 
 CI runs all of it, plus a production build of the site, on every push and pull request.
 
@@ -244,7 +245,8 @@ server/              Ktor
 
 web/                 Kobweb, compiled from Kotlin to JavaScript
   pages/               one file per route: landing, sign-in, editor, your links, a link
-  editor/              the editor's state holder and its parts
+  editor/              the editor: its state holder, CodeMirror setup, completions, and the row under it
+  highlight/           code coloring with Shiki, shared by the editor and a link's page
   components/          shared UI: frame, menus, rows, empty and error states
   resources/public/    styles.css (the design system), fonts, favicon, robots.txt
 

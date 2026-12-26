@@ -18,7 +18,6 @@ import dev.placeholder.web.Drafts
 import dev.placeholder.web.Session
 import dev.placeholder.web.components.Loading
 import dev.placeholder.web.components.Shell
-import dev.placeholder.web.editor.Busy
 import dev.placeholder.web.editor.Composer
 import dev.placeholder.web.editor.CreatedLink
 import dev.placeholder.web.editor.EditorFoot
@@ -119,13 +118,7 @@ private fun Editor(
             return@Shell
         }
 
-        Composer(
-            text = state.text,
-            language = state.detection?.takeUnless { it.isLink }?.language,
-            readOnly = state.busy != Busy.NONE,
-            onText = state::edit,
-            onSubmit = ::save,
-        )
+        Composer(state, onSubmit = ::save)
         EditorFoot(
             state = state,
             onPrettify = { language -> scope.launch { state.prettify(language) } },

@@ -4,7 +4,7 @@ import java.awt.Color
 
 /**
  * Just enough highlighting for a preview card: comments, strings, numbers, keywords, and JSON keys.
- * The page itself uses highlight.js; this only has to look right at a glance in a link preview.
+ * The page itself uses real grammars (Shiki); this only has to look right at a glance in a link preview.
  */
 object CodeColors {
     // The dark theme's syntax palette from styles.css, by value.
@@ -145,11 +145,86 @@ object CodeColors {
             "mod",
         )
 
+    // How a comment starts. Languages not listed here use two slashes, like C.
+    private val DASH_COMMENTS =
+        setOf(
+            "sql",
+            "plsql",
+            "haskell",
+            "lua",
+            "luau",
+            "ada",
+            "elm",
+            "vhdl",
+            "purescript",
+            "agda",
+            "lean",
+            "applescript",
+        )
+
+    private val HASH_COMMENTS =
+        setOf(
+            "python",
+            "bash",
+            "shell",
+            "yaml",
+            "ruby",
+            "ini",
+            "dockerfile",
+            "elixir",
+            "perl",
+            "r",
+            "make",
+            "julia",
+            "nim",
+            "toml",
+            "terraform",
+            "hcl",
+            "crystal",
+            "fish",
+            "powershell",
+            "nix",
+            "gdscript",
+            "cmake",
+            "tcl",
+            "awk",
+            "puppet",
+            "graphql",
+            "coffee",
+            "nushell",
+            "raku",
+            "mojo",
+            "just",
+            "dotenv",
+            "nginx",
+            "gnuplot",
+        )
+
+    private val PERCENT_COMMENTS =
+        setOf(
+            "erlang",
+            "latex",
+            "prolog",
+            "matlab",
+        )
+
+    private val SEMICOLON_COMMENTS =
+        setOf(
+            "racket",
+            "scheme",
+            "clojure",
+            "common-lisp",
+            "asm",
+            "llvm",
+        )
+
     private fun pattern(language: String?): Regex {
         val comment =
             when (language) {
-                "sql" -> "--.*$"
-                "python", "bash", "shell", "yaml", "ruby", "ini", "dockerfile" -> "#.*$"
+                in DASH_COMMENTS -> "--.*$"
+                in HASH_COMMENTS -> "#.*$"
+                in PERCENT_COMMENTS -> "%.*$"
+                in SEMICOLON_COMMENTS -> ";.*$"
                 "json" -> "(?!)"
                 else -> "//.*$"
             }

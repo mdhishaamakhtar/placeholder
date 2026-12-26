@@ -2,10 +2,10 @@ package dev.placeholder.web.editor
 
 import androidx.compose.runtime.Composable
 import com.varabyte.kobweb.navigation.Anchor
-import dev.placeholder.shared.Languages
 import dev.placeholder.shared.Paths
 import dev.placeholder.shared.Rules
 import dev.placeholder.web.components.ChoiceMenu
+import dev.placeholder.web.components.LanguageMenu
 import dev.placeholder.web.submitShortcut
 import org.jetbrains.compose.web.attributes.disabled
 import org.jetbrains.compose.web.dom.B
@@ -57,14 +57,7 @@ fun EditorFoot(
                 }
 
                 else -> {
-                    ChoiceMenu(
-                        label = "Language",
-                        options = Languages.CHOICES.map { it to Languages.name(it) },
-                        value = detection.language,
-                        onChange = state::pickLanguage,
-                        id = "language",
-                        alignStart = true,
-                    )
+                    LanguageMenu(value = detection.language, onChange = state::pickLanguage)
                     Text(", ${state.linesLabel()}")
                 }
             }

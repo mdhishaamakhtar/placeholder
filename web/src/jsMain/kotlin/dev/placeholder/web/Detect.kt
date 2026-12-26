@@ -6,29 +6,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlin.js.json
-
-@JsModule("highlight.js/lib/common")
-@JsNonModule
-private external object HighlightJs {
-    fun highlight(
-        code: String,
-        options: dynamic,
-    ): HighlightResult
-
-    fun highlightAuto(
-        code: String,
-        languageSubset: Array<String>,
-    ): HighlightResult
-
-    fun getLanguage(name: String): Any?
-}
-
-private external interface HighlightResult {
-    val value: String
-    val language: String?
-    val relevance: Int
-}
 
 /** What the composer thinks the paste is. */
 data class Detection(
@@ -44,11 +21,14 @@ data class Detection(
     /** The language name the server's formatter understands, if it can format this at all. */
     fun prettifyAs(content: String): String? =
         when (language) {
-            "xml" -> if (HTML_HINT.containsMatchIn(content)) "html" else "xml"
+            "xml" -> if (looksLikeHtml(content)) "html" else "xml"
             in Rules.PRETTIFIABLE -> language
             else -> null
         }
 }
+
+/** An XML paste that is really a web page, or a piece of one. */
+fun looksLikeHtml(content: String): Boolean = HTML_HINT.containsMatchIn(content)
 
 private val HTML_HINT =
     Regex("<!doctype|<html|<(div|span|p|a|body|head|section|main|ul|li|img|button)[\\s>]", RegexOption.IGNORE_CASE)
@@ -89,6 +69,7 @@ fun detect(content: String): Detection? {
     if (looksLikeJson(content)) return Detection("json", isLink = false)
     // Checked before highlight.js, which happily scores English words like "let", "use", and "for" as code.
     if (looksLikeProse(content)) return Detection(null, isLink = false)
+    signature(content.take(SAMPLE_CHARS))?.let { return Detection(it, isLink = false) }
     val result = HighlightJs.highlightAuto(content.take(SAMPLE_CHARS), SUBSET)
     val language = result.language?.takeIf { result.relevance >= MIN_RELEVANCE } ?: startsLike(content)
     return Detection(language, isLink = false)
@@ -98,6 +79,60 @@ private val SQL_START = Regex("^(select|insert|update|delete|with|create|alter|d
 private val MARKDOWN_LINE = Regex("^(#{1,6} |[-*+] |\\d+\\. |> )", RegexOption.MULTILINE)
 private val SHELL_START =
     Regex("^(\\$ )?(sudo|git|npm|npx|yarn|pnpm|bun|docker|kubectl|curl|wget|cd|ls|echo|brew|ssh|make|\\./)")
+
+private fun has(pattern: String) = Regex(pattern, RegexOption.MULTILINE)
+
+/**
+ * Lines only one language writes, tried in order before highlight.js, which guesses from how many keywords match and
+ * so confuses languages that share most of theirs. Keep each one something that can't be read as anything else.
+ */
+private val SIGNATURES: List<Pair<Regex, String>> =
+    listOf(
+        has("^#!.*\\b(ba|z|k)?sh\\b") to "bash",
+        has("^#!.*\\bpython") to "python",
+        has("^#!.*\\b(node|deno|bun)\\b") to "javascript",
+        has("^#!.*\\bruby") to "ruby",
+        has("^#!.*\\bperl") to "perl",
+        has("^<\\?php") to "php",
+        has("^#lang racket") to "racket",
+        has("^\\s*defmodule [\\w.]+ do$") to "elixir",
+        has("@import\\(\"\\w[\\w./]*\"\\)") to "zig",
+        has("^import gleam/|^pub fn .*\\) -> .*\\{$[\\s\\S]*\\|> ") to "gleam",
+        has("^-module\\(\\w+\\)\\.") to "erlang",
+        has("^pragma solidity ") to "solidity",
+        has("^import '(dart|package):") to "dart",
+        has("^FROM \\S+[\\s\\S]*^(RUN|COPY|CMD|ENTRYPOINT|WORKDIR) ") to "dockerfile",
+        has("^(resource|data) \"\\w+\" \"[\\w-]+\" \\{") to "terraform",
+        has("^\\w[\\w']* :: .*(->|IO )|^import qualified |^module [\\w.]+( \\(.*\\))? where") to "haskell",
+        has("^let rec .*=$|^let .* = function$|;;$") to "ocaml",
+        has("^\\[<EntryPoint>\\]|^let .* =$[\\s\\S]*\\|> |^\\s*printfn \"") to "fsharp",
+        has("^\\(ns [\\w.-]+|^\\(defn ") to "clojure",
+        has("^object \\w+ (extends App )?\\{|def main\\(args: Array\\[String\\]\\)|^case class ") to "scala",
+        has("^local function |^local \\w+ = require") to "lua",
+        has("^use strict;|^my [\$@%]\\w+ =") to "perl",
+        has("^\\w[\\w.]* <- (function\\(|c\\(|data\\.frame\\()|^library\\(\\w+\\)") to "r",
+        has("std::|^using namespace ") to "cpp",
+        has("^using [A-Z][\\w.]*;|^namespace [A-Z][\\w.]*;?$") to "csharp",
+        has("^import java[x]?\\.|public static void main\\(|System\\.out\\.print") to "java",
+        has("^package \\w+$[\\s\\S]*^(import|func|type|var|const) ") to "go",
+        has("^\\s*fn \\w+[\\s\\S]*(\\blet mut\\b|println!\\(|-> \\w)") to "rust",
+        has("^(data class|suspend fun|fun) .*[{=]$|^\\s*fun main\\(") to "kotlin",
+        has("^\\s*(async )?def \\w+\\(.*\\).*:$|^from [\\w.]+ import |^if __name__ == |^\\s*elif .*:$") to "python",
+        has("^\\s*(export )?(interface|type) \\w+ (=|\\{)[\\s\\S]*: |\\w: (string|number|boolean|any)\\b") to
+            "typescript",
+        has("^\\s*(const|let|var) [\\w{}\\[\\], ]+ = .*(=>|require\\(|await )|\\bconsole\\.log\\(") to "javascript",
+        has("^[.#@]?[\\w-][^;]*\\{\\s*$\\n^\\s+[\\w-]+: [^;{]+;$") to "css",
+        has("^[\\w-]+:\\s*$\\n(^ +(- )?[\\w-]+:( |$).*\\n?)+") to "yaml",
+    )
+
+/** C and C++ both start with their headers. What only C++ has tells them apart. */
+private val CPP_ONLY = has("std::|^using namespace |^\\s*(class|template|namespace)\\b|#include <\\w+>\\s*$")
+private val INCLUDE = has("^#include [<\"]")
+
+private fun signature(content: String): String? {
+    if (INCLUDE.containsMatchIn(content)) return if (CPP_ONLY.containsMatchIn(content)) "cpp" else "c"
+    return SIGNATURES.firstOrNull { (pattern, _) -> pattern.containsMatchIn(content) }?.second
+}
 
 /** One-liners give highlight.js too little to go on; how the line starts is often enough. */
 private fun startsLike(content: String): String? {
@@ -155,57 +190,4 @@ private fun looksLikeJson(content: String): Boolean {
             return false
         }
     return parsed is JsonObject || parsed is JsonArray
-}
-
-/**
- * Highlighted HTML split into one fragment per source line, so each line can wrap on its own and keep its
- * line number. Spans that cross a line break (multi-line strings and comments) are closed at the end of the
- * line and reopened at the start of the next, so every fragment is balanced.
- */
-fun highlightLines(
-    content: String,
-    language: String?,
-): List<String>? {
-    val html = highlightHtml(content.trimEnd('\n'), language) ?: return null
-    val lines = mutableListOf<String>()
-    val open = ArrayDeque<String>()
-    val line = StringBuilder()
-    var i = 0
-    while (i < html.length) {
-        val c = html[i]
-        when {
-            c == '<' -> {
-                val end = html.indexOf('>', i)
-                val tag = html.substring(i, end + 1)
-                if (tag.startsWith("</")) open.removeLastOrNull() else open.addLast(tag)
-                line.append(tag)
-                i = end + 1
-            }
-
-            c == '\n' -> {
-                repeat(open.size) { line.append("</span>") }
-                lines += line.toString()
-                line.clear()
-                open.forEach { line.append(it) }
-                i++
-            }
-
-            else -> {
-                line.append(c)
-                i++
-            }
-        }
-    }
-    repeat(open.size) { line.append("</span>") }
-    lines += line.toString()
-    return lines
-}
-
-/** Highlighted HTML for display. highlight.js escapes the source, so the result is safe to set as innerHTML. */
-fun highlightHtml(
-    content: String,
-    language: String?,
-): String? {
-    if (language == null || HighlightJs.getLanguage(language) == null) return null
-    return HighlightJs.highlight(content, json("language" to language, "ignoreIllegals" to true)).value
 }

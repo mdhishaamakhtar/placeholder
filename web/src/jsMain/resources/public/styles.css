@@ -358,45 +358,111 @@ a, button, [role="button"], summary, label { touch-action: manipulation; }
 
 .stage { position: relative; min-height: 0; }
 
-/* The textarea and the highlighted copy behind it share every metric, so they wrap at exactly the same points. */
-.composer, .composer-highlight {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  padding: 0;
+/* The editor, and the plain text field that stands in until it has downloaded: same place, same type, so one takes
+   over from the other without anything moving. */
+.composer { position: absolute; inset: 0; }
+
+.composer-plain, .composer .cm-scroller {
   font-family: var(--mono);
   font-size: var(--type-code);
   line-height: var(--leading-code);
-  tab-size: 2;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
   overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-gutter: stable;
 }
 
 /* iOS Safari zooms into any focused field under 16px and never zooms back out. On touch screens the editor steps
-   up to the body size; both layers change together so the highlight still lines up with the text. */
+   up to the body size. */
 @media (pointer: coarse) {
-  .composer, .composer-highlight { font-size: var(--type-body); }
+  .composer-plain, .composer .cm-scroller { font-size: var(--type-body); }
 }
 
-.composer {
+.composer-plain {
   width: 100%;
   height: 100%;
+  margin: 0;
+  padding: 0;
   resize: none;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--ink);
   caret-color: var(--ink);
-  overflow-y: auto;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.composer-highlight { pointer-events: none; overflow-y: hidden; color: var(--ink); }
-.composer-highlight code { font: inherit; }
-.composer:focus-visible { outline: none; }
-.composer[data-highlighted="true"] { color: transparent; -webkit-text-fill-color: transparent; }
-.composer[data-highlighted="true"]::selection { color: transparent; }
+.composer-plain:focus-visible { outline: none; }
+
+/* CodeMirror brings its own look for its parts, in a stylesheet that loads after this one. The extra .stage outranks it. */
+.stage .composer .cm-editor { height: 100%; background: transparent; color: var(--ink); }
+.stage .composer .cm-editor.cm-focused { outline: none; }
+.stage .composer .cm-content { padding: 0; caret-color: var(--ink); overflow-wrap: anywhere; }
+.stage .composer .cm-line { padding: 0; }
+.stage .composer .cm-matchingBracket { background: none; color: inherit; box-shadow: inset 0 -1px var(--ink); }
+.stage .composer .cm-nonmatchingBracket { background: none; color: var(--danger); }
+.stage .composer .cm-searchMatch { background: var(--surface-edge); }
+.stage .composer .cm-searchMatch-selected { background: var(--ink); }
+.stage .composer .cm-searchMatch-selected, .stage .composer .cm-searchMatch-selected * { color: var(--paper); }
+.stage .composer .cm-selectionMatch { background: var(--surface-hover); }
+
+/* Suggestions look like the menus. */
+.stage .composer .cm-tooltip {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--surface-edge);
+  box-shadow: var(--surface-shadow);
+}
+.stage .composer .cm-tooltip-autocomplete > ul {
+  max-height: 14rem;
+  padding: var(--space-1);
+  font-family: var(--mono);
+  font-size: var(--type-small);
+}
+.stage .composer .cm-tooltip-autocomplete > ul > li { padding: var(--space-1) var(--space-2); color: var(--muted); }
+.stage .composer .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--surface-hover); color: var(--ink); }
+.stage .composer .cm-completionMatchedText { color: var(--ink); text-decoration: none; }
+.stage .composer .cm-completionDetail { font-style: normal; font-family: var(--sans); opacity: 0.7; }
+.stage .composer .cm-snippetField { background: var(--surface-hover); }
+
+/* Finding text (Ctrl-F or Command-F). The browser's own search only sees the lines on screen. */
+.stage .composer .cm-panels { background: var(--paper); color: var(--ink); border-bottom: 1px solid var(--rule); }
+.stage .composer .cm-panel.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  padding: 0 var(--space-6) var(--space-3) 0;
+  font-family: var(--sans);
+  font-size: var(--type-small);
+}
+.stage .composer .cm-search br { display: none; }
+.stage .composer .cm-search label { font-size: inherit; color: var(--muted); }
+.stage .composer .cm-textfield {
+  margin: 0;
+  padding: var(--space-1) 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  font: inherit;
+  color: var(--ink);
+}
+.stage .composer .cm-textfield:focus { outline: none; border-bottom-color: var(--ink); }
+.stage .composer .cm-button {
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--underline);
+  text-underline-offset: var(--underline-offset);
+}
+.stage .composer .cm-search [name="close"] { color: var(--muted); font-size: var(--type-lead); cursor: pointer; }
 
 /* The empty editor's hint fades and softens as soon as there's text. */
 .ghost {
@@ -469,6 +535,7 @@ a, button, [role="button"], summary, label { touch-action: manipulation; }
   tab-size: 2;
 }
 
+.sheet code { font: inherit; }
 .sheet .line {
   display: grid;
   grid-template-columns: max(4ch, calc(var(--digits) * 1ch)) minmax(0, 1fr);
@@ -476,7 +543,7 @@ a, button, [role="button"], summary, label { touch-action: manipulation; }
 }
 
 .sheet .no { color: var(--gutter-ink); text-align: right; user-select: none; }
-.sheet .src { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet .src { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Phones: wrapping code this narrow makes it unreadable, so the code scrolls sideways instead. Text still wraps. */
 @media (max-width: 600px) {
@@ -497,22 +564,21 @@ a, button, [role="button"], summary, label { touch-action: manipulation; }
 
 .prose code { font: inherit; }
 
-/* Syntax */
-.hljs-keyword, .hljs-literal, .hljs-selector-tag, .hljs-name, .hljs-tag .hljs-name { color: var(--syn-keyword); font-weight: 500; }
-.hljs-string, .hljs-regexp, .hljs-char, .hljs-template-variable, .hljs-subst { color: var(--syn-string); }
-.hljs-number, .hljs-symbol { color: var(--syn-number); }
-.hljs-comment, .hljs-quote, .hljs-doctag { color: var(--syn-comment); font-style: italic; }
-.hljs-type, .hljs-built_in, .hljs-title.class_, .hljs-selector-class, .hljs-selector-id { color: var(--syn-type); }
-.hljs-title.function_, .hljs-title, .hljs-section { color: var(--syn-function); }
-.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable.language_, .hljs-selector-attr, .hljs-selector-pseudo { color: var(--syn-attr); }
-.hljs-meta, .hljs-meta .hljs-keyword { color: var(--syn-meta); }
-.hljs-punctuation, .hljs-operator, .hljs-tag { color: var(--code-punct); }
-.hljs-addition { color: var(--syn-function); }
-.hljs-deletion { color: var(--syn-string); }
-.prose .hljs-section, .prose .hljs-strong { font-weight: 500; }
-.prose .hljs-emphasis { font-style: italic; }
-.prose .hljs-bullet, .prose .hljs-code { color: var(--muted); }
-.prose .hljs-link { text-decoration: underline; text-underline-offset: var(--underline-offset); text-decoration-color: var(--underline); }
+/* Syntax: one class for each Role in highlight/Role.kt, the same in the editor and on a link's page. */
+.syn-keyword { color: var(--syn-keyword); font-weight: 500; }
+.syn-string { color: var(--syn-string); }
+.syn-number { color: var(--syn-number); }
+.syn-comment { color: var(--syn-comment); font-style: italic; }
+.syn-type { color: var(--syn-type); }
+.syn-function { color: var(--syn-function); }
+.syn-attribute { color: var(--syn-attr); }
+.syn-meta { color: var(--syn-meta); }
+.syn-punctuation { color: var(--code-punct); }
+.syn-plain { color: var(--ink); }
+.syn-bullet { color: var(--muted); }
+.syn-strong { font-weight: 500; }
+.syn-emphasis { font-style: italic; }
+.syn-link { text-decoration: underline; text-underline-offset: var(--underline-offset); text-decoration-color: var(--underline); }
 
 /* ---------- Lists of links: one row design everywhere (landing examples, Your links) ---------- */
 
@@ -648,6 +714,27 @@ a, button, [role="button"], summary, label { touch-action: manipulation; }
 
 .menu-list li[aria-selected="true"] { color: var(--ink); font-weight: 500; }
 .menu-list li.active { background: var(--surface-hover); color: var(--ink); }
+
+/* With a field to find an option by name, under the list and so next to the trigger. The list scrolls; the field stays. */
+.menu-search { display: flex; flex-direction: column; overflow: hidden; width: 16rem; }
+.menu-search ul { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
+.menu-search input {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--surface-edge);
+  border-radius: 0;
+  font: inherit;
+  font-size: var(--type-small);
+  color: var(--ink);
+  caret-color: var(--ink);
+}
+.menu-search input:focus { outline: none; }
+.menu-search input::placeholder { color: var(--muted); }
+.menu-none { padding: var(--space-2) var(--space-3); color: var(--muted); }
+/* As in the editor: under 16px, iOS Safari zooms in on focus. */
+@media (pointer: coarse) { .menu-search input { font-size: var(--type-body); } }
 
 /* ---------- Sign in ---------- */
 

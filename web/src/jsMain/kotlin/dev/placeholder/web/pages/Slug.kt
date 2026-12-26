@@ -27,9 +27,10 @@ import dev.placeholder.web.components.load
 import dev.placeholder.web.escapeHtml
 import dev.placeholder.web.formatDate
 import dev.placeholder.web.formatLines
-import dev.placeholder.web.highlightHtml
-import dev.placeholder.web.highlightLines
+import dev.placeholder.web.highlight.rememberHighlightedLines
+import kotlinx.browser.document
 import kotlinx.browser.window
+import org.jetbrains.compose.web.attributes.AttrsScope
 import org.jetbrains.compose.web.dom.A
 import org.jetbrains.compose.web.dom.B
 import org.jetbrains.compose.web.dom.Button
@@ -38,6 +39,9 @@ import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.Pre
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
+import org.w3c.dom.HTMLPreElement
+import org.w3c.dom.Range
+import org.w3c.dom.asList
 
 @Page("{slug}")
 @Composable
@@ -132,33 +136,42 @@ private fun SnipView(snip: SnipDto) {
 @Composable
 private fun CodeSheet(snip: SnipDto) {
     // One row per source line: long lines wrap on their own row, and their number stays beside their start.
-    val lines =
-        remember(snip.content, snip.language) {
-            highlightLines(snip.content, snip.language) ?: snip.content
+    val plain =
+        remember(snip.content) {
+            snip.content
                 .trimEnd('\n')
                 .lines()
                 .map(::escapeHtml)
         }
+    val lines = rememberHighlightedLines(snip.content, snip.language) ?: plain
     Pre({
         classes("sheet")
+        copiesPlainText()
         // The line-number column is as wide as the last line's number, however long the code is.
         style { property("--digits", lines.size.toString().length) }
     }) {
-        lines.forEachIndexed { index, html ->
-            Span({ classes("line") }) {
-                Span({
-                    classes("no")
-                    attr("aria-hidden", "true")
-                }) { Text((index + 1).toString()) }
-                Code({ classes("src") }) { HtmlCode(html.ifEmpty { " " }) }
-            }
-        }
+        HtmlCode(remember(lines) { numbered(lines) })
     }
 }
 
+/**
+ * The rows as HTML, all at once: as elements of their own, the page takes seconds to put thousands of them in place.
+ * The line break isn't drawn, but it's part of what a selection copies, and it gives an empty line its height.
+ */
+private fun numbered(lines: List<String>): String =
+    buildString {
+        lines.forEachIndexed { index, html ->
+            append("<span class=\"line\"><span class=\"no\" aria-hidden=\"true\">").append(index + 1).append("</span>")
+            append("<span class=\"src\">").append(html).append("\n</span></span>")
+        }
+    }
+
 @Composable
 private fun ProseSheet(snip: SnipDto) {
-    Pre({ classes("prose") }) {
+    Pre({
+        classes("prose")
+        copiesPlainText()
+    }) {
         HighlightedCode(snip.content, snip.language)
     }
 }
@@ -168,6 +181,27 @@ private fun HighlightedCode(
     content: String,
     language: String?,
 ) {
-    val html = remember(content, language) { highlightHtml(content, language) }
+    val html = rememberHighlightedLines(content, language)?.joinToString("\n")
     if (html == null) Code { Text(content) } else HtmlCode(html)
+}
+
+/**
+ * Copying a selection gives the text as it was pasted: no colors or fonts carried into the document it lands in, no
+ * line numbers, and every line break and indent where it was.
+ */
+private fun AttrsScope<HTMLPreElement>.copiesPlainText() {
+    onCopy { event ->
+        val selection = document.asDynamic().getSelection().unsafeCast<Selection?>()
+        if (selection == null || selection.isCollapsed) return@onCopy
+        val picked = selection.getRangeAt(0).cloneContents()
+        picked.querySelectorAll(".no").asList().forEach { it.parentNode?.removeChild(it) }
+        event.clipboardData?.setData("text/plain", picked.textContent.orEmpty())
+        event.preventDefault()
+    }
+}
+
+private external interface Selection {
+    val isCollapsed: Boolean
+
+    fun getRangeAt(index: Int): Range
 }

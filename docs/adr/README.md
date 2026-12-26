@@ -14,3 +14,4 @@ Each record is one decision: the problem, what was chosen, what was given up, an
 | [0008](0008-one-deployable.md) | One deployable, not services |
 | [0009](0009-dead-letter-topic.md) | A dead-letter topic for clicks that can't be counted |
 | [0010](0010-kafka-is-optional.md) | Kafka is optional, and the live site runs without it |
+| [0011](0011-codemirror-and-shiki.md) | CodeMirror for editing, Shiki for color |

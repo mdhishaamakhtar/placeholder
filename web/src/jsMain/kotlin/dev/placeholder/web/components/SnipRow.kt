@@ -3,7 +3,7 @@ package dev.placeholder.web.components
 import androidx.compose.runtime.Composable
 import com.varabyte.kobweb.navigation.Anchor
 import dev.placeholder.web.formatVisits
-import dev.placeholder.web.highlightHtml
+import dev.placeholder.web.highlight.rememberHighlightedLines
 import kotlinx.browser.window
 import org.jetbrains.compose.web.dom.A
 import org.jetbrains.compose.web.dom.Code
@@ -50,7 +50,7 @@ fun SnipRow(
     }) {
         Span({ classes("row-kind") }) { Text(kind) }
         Code({ classes("row-src") }) {
-            val html = language?.let { highlightHtml(preview, it) }
+            val html = rememberHighlightedLines(preview, language)?.joinToString("\n")
             if (html == null) Text(preview) else HtmlCode(html)
         }
         val visitsLabel = visits?.let { if (it == 0L) "No visits" else formatVisits(it) }
