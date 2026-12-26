@@ -85,7 +85,7 @@ Opening `/{slug}`:
 5. A link redirects with `302`; code and text get the web app's page, with its title, description and preview image written into the HTML by the server, so crawlers see the right card without running any script.
 6. The visit is handed to the click buffer, without waiting ([Click analytics](#click-analytics)).
 
-Links without an owner can never change, so they're cached for a year by browsers and CDNs. Owned links can be edited, so they're revalidated by version (a `304` when unchanged), and an edit evicts them from every server through Redis pub/sub ([0002](adr/0002-three-cache-layers.md)).
+Links without an owner can never change, so they're cached for a year by browsers and CDNs. Owned links can be edited, so they're revalidated by version (a `304` when unchanged), and an edit replaces the copy in Redis and evicts them from every server's memory through Redis pub/sub ([0002](adr/0002-three-cache-layers.md)).
 
 Each answer's source is counted in `snip_lookups_total{layer}`, so the dashboard shows how much traffic each layer absorbs.
 
@@ -93,7 +93,7 @@ Each answer's source is counted in `snip_lookups_total{layer}`, so the dashboard
 
 Creating a link: check the session, the per-client rate limit and the size limit, detect the kind (a URL, code in a language, or text), then insert with a random 7-character slug, retrying on the rare collision ([0001](adr/0001-random-slugs.md)). Sessions are random tokens stored only as a SHA-256 hash; passwords are Argon2id.
 
-Editing: lock the row (`SELECT … FOR UPDATE`), check the owner, bump the version, commit, then evict everywhere.
+Editing: lock the row (`SELECT … FOR UPDATE`), check the owner, bump the version, commit, then put the new version in Redis and evict the old one from every server's memory.
 
 ## Click analytics
 
