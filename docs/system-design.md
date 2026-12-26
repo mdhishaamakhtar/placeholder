@@ -85,7 +85,7 @@ Opening `/{slug}`:
 5. A link redirects with `302`; code and text get the web app's page, with its title, description and preview image written into the HTML by the server, so crawlers see the right card without running any script.
 6. The visit is handed to the click buffer, without waiting ([Click analytics](#click-analytics)).
 
-Links without an owner can never change, so they're cached for a year by browsers and CDNs. Owned links can be edited, so they're revalidated by version (a `304` when unchanged), and an edit evicts them from every server through Redis pub/sub ([0002](adr/0002-three-cache-layers.md)).
+Links without an owner can never change, so they're cached for a year by browsers and CDNs. Owned links can be edited, so they're revalidated by version (a `304` when unchanged), and an edit replaces the copy in Redis and evicts them from every server's memory through Redis pub/sub ([0002](adr/0002-three-cache-layers.md)).
 
 Each answer's source is counted in `snip_lookups_total{layer}`, so the dashboard shows how much traffic each layer absorbs.
 
@@ -93,7 +93,7 @@ Each answer's source is counted in `snip_lookups_total{layer}`, so the dashboard
 
 Creating a link: check the session, the per-client rate limit and the size limit, detect the kind (a URL, code in a language, or text), then insert with a random 7-character slug, retrying on the rare collision ([0001](adr/0001-random-slugs.md)). Sessions are random tokens stored only as a SHA-256 hash; passwords are Argon2id.
 
-Editing: lock the row (`SELECT … FOR UPDATE`), check the owner, bump the version, commit, then evict everywhere.
+Editing: lock the row (`SELECT … FOR UPDATE`), check the owner, bump the version, commit, then put the new version in Redis and evict the old one from every server's memory.
 
 ## Click analytics
 
@@ -165,7 +165,7 @@ Every server exposes Prometheus metrics at `/metrics`, behind a bearer token (`M
 | `ktor_http_server_requests_seconds` | Rate, status and latency histogram per route. |
 | `snip_lookups_total{layer}` | Where answers come from: `local`, `redis`, `redis_missing`, `database`, `coalesced`. |
 | `clicks_recorded_total`, `clicks_ingested_total`, `clicks_duplicates_total` | Clicks in, clicks counted, redeliveries recognised. |
-| `clicks_dropped_total{reason}` | Clicks lost: `not_accepted` (producer buffer full), `undelivered` (Kafka down over 2 minutes), `unreadable`, `poison` (set aside on `clicks.dead`). Should stay at zero. Without Kafka: `not_accepted` is a full queue, `undelivered` is clicks that couldn't be written when the server stopped, and `poison` clicks are only logged. |
+| `clicks_dropped_total{reason}` | Clicks lost: `not_accepted` (producer buffer full, or Kafka not reached since the server started), `undelivered` (Kafka down over 2 minutes), `unreadable`, `poison` (set aside on `clicks.dead`). Should stay at zero. Without Kafka: `not_accepted` is a full queue, `undelivered` is clicks that couldn't be written when the server stopped, and `poison` clicks are only logged. |
 | `clicks_waiting` | Without Kafka: clicks in the server's queue, not yet in Postgres. Near zero unless Postgres is down. |
 | `kafka_producer_record_send_total`, `kafka_producer_record_error_total` | From Kafka's own client metrics: sends, and send attempts that failed and were retried. |
 | `kafka_consumer_fetch_manager_records_lag_max` | How far behind each consumer is. Grows during a Postgres outage, then drains. |

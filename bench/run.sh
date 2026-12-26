@@ -6,7 +6,7 @@
 #
 # Besides one-link scenarios, it measures realistic skew (10,000 links, visited by a Zipf distribution), a flood of
 # random missing slugs, and a cold viral link: a burst on a link no cache holds, counting how many lookups reach
-# Postgres (read from Prometheus, so the stack's Prometheus must be up).
+# Postgres (read from Prometheus, so the stack's Prometheus must be up, and its Redis is emptied first).
 #
 # Everything (load generator, nginx, the app replicas, Postgres, Redis) shares one machine,
 # so treat the numbers as a floor for that machine, not a capacity claim.
@@ -77,8 +77,9 @@ run page         -c "$CONCURRENCY" -H 'Accept: text/html' -H 'Accept-Encoding: g
 run create       -c 50 -m POST -T application/json -H "Cookie: sid=$SID" \
   -d '{"language":"kotlin","content":"fun main() {\n    println(\"hello from the benchmark\")\n}"}' "$BASE/api/snips"
 
-# A link goes viral before any cache holds it. Editing it evicts it from every instance and from Redis, then 500
-# connections hit it at once. Without coalescing each would look it up in Postgres; with it, about one per instance.
+# A link goes viral before any cache holds it. Editing it evicts it from every instance's memory, and emptying Redis
+# (a cache: that loses nothing) removes the copy the edit left there. Then 500 connections hit it at once. Without
+# coalescing each would look it up in Postgres; with it, about one per instance.
 db_lookups() {
   curl -sf "$PROMETHEUS/api/v1/query" --data-urlencode 'query=sum(snip_lookups_total{layer="database"})' |
     python3 -c 'import sys, json; r = json.load(sys.stdin)["data"]["result"]; print(int(float(r[0]["value"][1])) if r else 0)'
@@ -88,6 +89,7 @@ sleep 6 # let Prometheus scrape a baseline
 BEFORE=$(db_lookups)
 curl -sf -o /dev/null -X PUT "$BASE/api/snips/$VIRAL" -H 'content-type: application/json' -H "Cookie: sid=$SID" \
   -d '{"content":"https://example.com/viral?edited"}'
+docker compose -f "$(dirname "$0")/../compose.yaml" exec -T redis redis-cli FLUSHALL > /dev/null
 oha --no-tui --output-format json -n 5000 -c 500 -r 0 "$BASE/$VIRAL" > "$OUT/stampede.json"
 sleep 6
 AFTER=$(db_lookups)

@@ -37,7 +37,7 @@ What to look at:
 
 ## A viral link nobody has cached
 
-A link is edited, which evicts it from every server's memory and from Redis, and then 500 connections request it at the same moment: 5,000 requests in 0.4 seconds.
+A link is edited, which evicts it from every server's memory, Redis is emptied, and then 500 connections request it at the same moment: 5,000 requests in 0.4 seconds.
 
 | | |
 |---|---:|
