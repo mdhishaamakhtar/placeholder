@@ -165,7 +165,7 @@ Every server exposes Prometheus metrics at `/metrics`, behind a bearer token (`M
 | `ktor_http_server_requests_seconds` | Rate, status and latency histogram per route. |
 | `snip_lookups_total{layer}` | Where answers come from: `local`, `redis`, `redis_missing`, `database`, `coalesced`. |
 | `clicks_recorded_total`, `clicks_ingested_total`, `clicks_duplicates_total` | Clicks in, clicks counted, redeliveries recognised. |
-| `clicks_dropped_total{reason}` | Clicks lost: `not_accepted` (producer buffer full), `undelivered` (Kafka down over 2 minutes), `unreadable`, `poison` (set aside on `clicks.dead`). Should stay at zero. Without Kafka: `not_accepted` is a full queue, `undelivered` is clicks that couldn't be written when the server stopped, and `poison` clicks are only logged. |
+| `clicks_dropped_total{reason}` | Clicks lost: `not_accepted` (producer buffer full, or Kafka not reached since the server started), `undelivered` (Kafka down over 2 minutes), `unreadable`, `poison` (set aside on `clicks.dead`). Should stay at zero. Without Kafka: `not_accepted` is a full queue, `undelivered` is clicks that couldn't be written when the server stopped, and `poison` clicks are only logged. |
 | `clicks_waiting` | Without Kafka: clicks in the server's queue, not yet in Postgres. Near zero unless Postgres is down. |
 | `kafka_producer_record_send_total`, `kafka_producer_record_error_total` | From Kafka's own client metrics: sends, and send attempts that failed and were retried. |
 | `kafka_consumer_fetch_manager_records_lag_max` | How far behind each consumer is. Grows during a Postgres outage, then drains. |
